@@ -15,6 +15,7 @@ from safetensors.torch import save_file
 
 import sglang.srt.models.deepseek_v4 as dsv4
 from sglang.srt.arg_groups.pd_disaggregation_hook import handle_encoder_disaggregation
+from sglang.srt.configs.load_config import LoadConfig
 from sglang.srt.disaggregation.encoder.preprocessor import (
     EncoderPreprocessor,
     EncoderPreprocessResult,
@@ -25,13 +26,13 @@ from sglang.srt.disaggregation.encoder.server import (
     MMEncoder,
     _normalize_encoder_embeddings,
 )
-from sglang.srt.model_loader.loader import DefaultModelLoader, LoadConfig
 from sglang.srt.managers.req_types import (
     MM_PAD_SHIFT_VALUE,
     MultimodalDataItem,
     MultimodalInputs,
 )
 from sglang.srt.model_executor.forward_mode import ForwardMode
+from sglang.srt.model_loader.loader import DefaultModelLoader
 from sglang.srt.multimodal.deepseek_v41_image_processing import (
     image_token_types,
     num_image_tokens,
