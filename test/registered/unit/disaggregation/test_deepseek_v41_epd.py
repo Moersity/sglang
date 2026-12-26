@@ -37,7 +37,10 @@ from sglang.srt.multimodal.deepseek_v41_image_processing import (
     image_token_types,
     num_image_tokens,
 )
-from sglang.srt.multimodal.encoder_preprocessing import EncoderPreprocessOutput
+from sglang.srt.multimodal.encoder_preprocessing import (
+    EncoderPreprocessOutput,
+    resolve_encoder_media_processor_config,
+)
 from sglang.srt.multimodal.modality import Modality
 from sglang.srt.multimodal.processors.deepseek_v41 import DeepseekV41ImageProcessor
 from sglang.test.ci.ci_register import register_cpu_ci
@@ -258,6 +261,9 @@ class TestDeepseekV41ModelEPD(CustomTestCase):
         self.assertEqual(model.start_layer, 0)
         self.assertEqual(model.end_layer, 0)
         self.assertEqual(next(model.parameters()).dtype, torch.bfloat16)
+        self.assertTrue(
+            resolve_encoder_media_processor_config(model).preprocess_off_event_loop
+        )
         self.assertFalse(model.wants_prefill_autotune())
         self.assertEqual(model.autotune_prefill_kernels(8, dtype=torch.bfloat16), 0)
         model.post_load_weights()
@@ -348,6 +354,7 @@ class TestDeepseekV41ModelEPD(CustomTestCase):
         patches = [
             patch.object(dsv4, "_is_hip", False),
             patch.object(dsv4, "get_parallel", return_value=_fake_parallel()),
+            patch.object(dsv4, "_v41_vision_a2a_supported", return_value=True),
             patch.object(dsv4, "get_num_fused_shared_experts", return_value=0),
             patch.object(dsv4, "DeepseekV4Model", return_value=dummy_lm),
             patch.object(dsv4, "ParallelLMHead", return_value=torch.nn.Linear(16, 256)),
@@ -446,6 +453,31 @@ class TestDeepseekV41ModelEPD(CustomTestCase):
         out_ids, out_embeds = model.prepare_language_model_inputs(dec_ids, decode_batch)
         torch.testing.assert_close(out_ids, dec_ids)
         self.assertIsNone(out_embeds)
+
+    def test_language_only_enforces_visual_moe_pp_and_a2a_guards(self):
+        cfg = _make_v41_config(language_only=True)
+        pp2 = SimpleNamespace(
+            tp_size=1,
+            pp_group=SimpleNamespace(world_size=2, is_last_rank=True),
+            enable_dp_lm_head=False,
+        )
+        with (
+            patch.object(dsv4, "_is_hip", False),
+            patch.object(dsv4, "get_parallel", return_value=pp2),
+            patch.object(dsv4, "_v41_vision_a2a_supported", return_value=True),
+            patch.object(dsv4, "get_num_fused_shared_experts", return_value=0),
+            self.assertRaisesRegex(ValueError, "V4.1 vision supports"),
+        ):
+            dsv4.DeepseekV4ForCausalLM(cfg)
+
+        with (
+            patch.object(dsv4, "_is_hip", False),
+            patch.object(dsv4, "get_parallel", return_value=_fake_parallel()),
+            patch.object(dsv4, "_v41_vision_a2a_supported", return_value=False),
+            patch.object(dsv4, "get_num_fused_shared_experts", return_value=0),
+            self.assertRaisesRegex(ValueError, "V4.1 vision supports"),
+        ):
+            dsv4.DeepseekV4ForCausalLM(cfg)
 
     def test_language_model_only_skips_vl_bias_and_mm_injection(self):
         cfg = _make_v41_config(language_model_only=True)

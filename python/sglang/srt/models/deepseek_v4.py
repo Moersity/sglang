@@ -239,6 +239,7 @@ from sglang.srt.multimodal.deepseek_v41_image_processing import (
     prepare_image_gpu,
     unpack_patches,
 )
+from sglang.srt.multimodal.encoder_preprocessing import EncoderMediaProcessorConfig
 from sglang.srt.multimodal.modality import Modality
 from sglang.srt.runtime_context import (
     get_device,
@@ -5156,6 +5157,9 @@ class DeepseekV4ForCausalLM(
     nn.Module, LanguageModelInputPreparation, CPBoundedTailLogits
 ):
     supports_cuda_vmm_feature_transport = True
+    encoder_media_processor_config = EncoderMediaProcessorConfig(
+        preprocess_off_event_loop=True
+    )
     vision_weight_prefixes = (
         "vision.",
         "aligner.",
@@ -5225,9 +5229,10 @@ class DeepseekV4ForCausalLM(
         if (
             config.model_type == "deepseek_v41"
             and config.vision_n_layers > 0
-            and not language_only
             and not should_skip_vision_tower(config)
         ):
+            # Visual MoE routing runs on language-only servers too, so validate
+            # PP and MoE A2A support even when the local ViT is skipped.
             if not encoder_only and (
                 get_parallel().pp_group.world_size != 1
                 or not _v41_vision_a2a_supported()
@@ -5238,12 +5243,13 @@ class DeepseekV4ForCausalLM(
                     "without CP)"
                 )
 
-            args = SimpleNamespace(**vars(config), dim=config.hidden_size)
-            self.vision = ViT(args)
-            self.aligner = Aligner(args)
-            self.image_start = nn.Parameter(torch.empty(config.hidden_size))
-            self.image_end = nn.Parameter(torch.empty(config.hidden_size))
-            self.image_newline = nn.Parameter(torch.empty(config.hidden_size))
+            if not language_only:
+                args = SimpleNamespace(**vars(config), dim=config.hidden_size)
+                self.vision = ViT(args)
+                self.aligner = Aligner(args)
+                self.image_start = nn.Parameter(torch.empty(config.hidden_size))
+                self.image_end = nn.Parameter(torch.empty(config.hidden_size))
+                self.image_newline = nn.Parameter(torch.empty(config.hidden_size))
 
         self.pp_group = get_parallel().pp_group
         self.capture_aux_hidden_states = False
